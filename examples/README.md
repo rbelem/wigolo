@@ -21,6 +21,7 @@ self-hosted automation (n8n-style platforms, cron jobs, plain shell).
 | [watch-changelog-webhook](./watch-changelog-webhook/) | change-watch jobs on a changelog, on-demand checks, diff reports, webhook delivery |
 | [plugin-search-engine](./plugin-search-engine/) | minimal `searchEngine` plugin — extend wigolo's engine set with your own source |
 | [gated-social-mcp-companion](./gated-social-mcp-companion/) | (sponsored) wigolo plus the AgentAPIGate remote MCP server, for platforms that need a login |
+| [plugin-deepseek-search](./plugin-deepseek-search/) | worked `searchEngine` plugin that maps DeepSeek's search API onto wigolo's result shape — HTTP, timeout, error mapping |
 
 ## Previews
 

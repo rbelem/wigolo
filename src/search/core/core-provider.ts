@@ -53,6 +53,7 @@ import {
 } from '../../cache/store.js';
 import { getConfig } from '../../config.js';
 import { normaliseEngineList } from '../../util/engine-list.js';
+import { rerankerActive } from '../rerank-mode.js';
 import { createLogger } from '../../logger.js';
 import type { Citation } from '../../types.js';
 import { isOffQuerySet, matchesCaller, namesSpecies, ownSnippets, withRankedSnippet, MIN_SET_SIZE, OFF_QUERY_REASON } from './off-query.js';
@@ -656,7 +657,7 @@ export class CoreSearchProvider implements SearchProvider {
       } else if (
         depth === 'deep' &&
         !isImagesCategory &&
-        (getConfig().reranker === 'onnx' || getConfig().reranker === 'remote')
+        rerankerActive()
       ) {
         processed = await foldRerankIntoOrdering(processed, {
           queries,

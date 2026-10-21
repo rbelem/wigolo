@@ -2,6 +2,14 @@
 
 import { parseCommand } from './cli/index.js';
 
+/**
+ * Every command implementation is imported dynamically at the point of use.
+ * The command modules pull heavy optional dependencies into the graph
+ * (playwright, gpt-tokenizer, the LLM SDKs, sharp, linkedom) — a static
+ * import of all of them cost ~200 MB of resident memory and ~1.2 s of startup
+ * on EVERY invocation, including `wigolo --version`. Dynamic imports keep the
+ * boot path to the modules a command actually needs.
+ */
 async function exitCli(code: number): Promise<void> {
   const { shutdownCli } = await import('./cli/shutdown.js');
   await shutdownCli();

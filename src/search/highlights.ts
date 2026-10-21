@@ -1,6 +1,7 @@
 import { isUsefulEvidenceExcerpt } from './evidence-quality.js';
 import type { SearchResultItem, Citation, Highlight } from '../types.js';
 import { getConfig } from '../config.js';
+import { rerankerActive } from './rerank-mode.js';
 import { createLogger } from '../logger.js';
 import { parseHeadings, lineStartCharOffsets } from '../extraction/markdown.js';
 import { tokenizeRankingText } from './core/text-tokenizer.js';
@@ -201,7 +202,7 @@ export async function extractHighlights(
     }
   }
 
-  if (candidates.length > 0) {
+  if (candidates.length > 0 && rerankerActive()) {
     try {
       const { getRerankProvider } = await import('../providers/rerank-provider.js');
       const provider = await getRerankProvider();

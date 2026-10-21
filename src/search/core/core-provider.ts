@@ -46,6 +46,7 @@ import {
   getCachedSearchResults,
 } from '../../cache/store.js';
 import { getConfig } from '../../config.js';
+import { rerankerActive } from '../rerank-mode.js';
 import { createLogger } from '../../logger.js';
 import type { Citation } from '../../types.js';
 import { withSearchStatus } from '../status.js';
@@ -554,7 +555,7 @@ export class CoreSearchProvider implements SearchProvider {
       if (
         (depth === 'balanced' || depth === 'deep') &&
         !isImagesCategory &&
-        (getConfig().reranker === 'onnx' || getConfig().reranker === 'remote')
+        rerankerActive()
       ) {
         processed = await foldRerankIntoOrdering(processed, {
           queries,

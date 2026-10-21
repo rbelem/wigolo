@@ -4,6 +4,8 @@ import { createLogger } from '../logger.js';
 import { abortRejection, anySignal } from '../util/abort.js';
 import { isShuttingDown, shutdownSignal, throwIfShuttingDown } from '../util/shutdown.js';
 import { settlePage, POST_GOTO_CAP_MS } from './settle.js';
+import { getConfig } from '../config.js';
+import { IdleEvictor } from '../providers/idle-evictor.js';
 import type { ContentCompleteness } from '../types.js';
 import { BrowserLaunchError, PLAYWRIGHT_NOT_INSTALLED } from './machine-failure.js';
 
@@ -34,6 +36,22 @@ export function shouldEscalate(body: string): boolean {
 let _browser: Browser | null = null;
 let _ctx: BrowserContext | null = null;
 let _launching: Promise<{ browser: Browser; context: BrowserContext }> | null = null;
+// In-flight fetch count. The daemon browser is closed once this tier has been
+// idle for browserProcessIdleTimeoutMs: the Chromium process tree is ~1.2 GB
+// resident, so it has to be reclaimable independently of the process lifetime.
+let _activeFetches = 0;
+
+const _evictor = new IdleEvictor({
+  idleMs: () => getConfig().browserProcessIdleTimeoutMs,
+  isBusy: () => _activeFetches > 0,
+  onEvict: () => {
+    void closeDaemonBrowser().catch((err) =>
+      log.debug('daemon browser idle close failed', {
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  },
+});
 
 export async function getDaemonBrowser(): Promise<{ browser: Browser; context: BrowserContext }> {
   // A server shutdown never starts the shared browser again.
@@ -71,6 +89,8 @@ export async function getDaemonBrowser(): Promise<{ browser: Browser; context: B
 export async function closeDaemonBrowser(): Promise<void> {
   // A launch still in flight must finish first, or its browser outlives the close.
   if (_launching) await _launching.catch(() => {});
+  _evictor.dispose();
+  _launching = null;
   if (_ctx) { await _ctx.close(); _ctx = null; }
   if (_browser) { await _browser.close(); _browser = null; }
 }
@@ -89,7 +109,18 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
   // Bail out immediately if the caller's budget is already exhausted.
   if (opts.signal?.aborted) throw opts.signal.reason;
 
-  const { context } = await getDaemonBrowser();
+  // Activity on this tier: the daemon browser must not be closed under us.
+  _evictor.dispose();
+  _activeFetches++;
+
+  let context: BrowserContext;
+  try {
+    ({ context } = await getDaemonBrowser());
+  } catch (err) {
+    _activeFetches--;
+    _evictor.touch();
+    throw err;
+  }
   const page = await context.newPage();
 
   // When the caller's signal fires, close THIS page so the in-flight
@@ -120,5 +151,7 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
     opts.signal?.removeEventListener('abort', onAbort);
     // Close the page; tolerate already-closed (double-close is safe).
     await page.close().catch(() => {});
+    _activeFetches--;
+    _evictor.touch();
   }
 }

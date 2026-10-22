@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { resetConfig } from '../../../src/config.js';
 import {
   cdpDirectConnect,
+  cdpDirectFetch,
   loadCRI,
   _setCriForTests,
+  _setCdpDirectFetchDepsForTests,
+  type CdpDirectFetchDeps,
   type CdpSend,
   type CdpTransport,
 } from '../../../src/fetch/cdp-direct.js';
@@ -179,5 +183,52 @@ describe('cdp-direct — graceful optional-dependency fallback', () => {
     expect(calls).not.toContain('Runtime.enable');
     expect(calls).not.toContain('Target.setAutoAttach');
     await handle!.close();
+  });
+});
+
+/** The rung's seam: a launcher plus a transport, both injected. */
+describe('cdp-direct — launch seam', () => {
+  beforeEach(() => {
+    resetConfig();
+    _setCdpDirectFetchDepsForTests(undefined);
+  });
+  afterEach(() => {
+    resetConfig();
+    _setCdpDirectFetchDepsForTests(undefined);
+  });
+
+  it('launches once and yields nothing when no browser is installed', async () => {
+    const launch = vi.fn(async (_opts: Parameters<CdpDirectFetchDeps['launch']>[0]) => ({
+      ok: false as const,
+      reason: 'not-installed' as const,
+      detail: 'no chrome',
+    }));
+    _setCdpDirectFetchDepsForTests({ launch, connectTransport: async () => null });
+
+    const result = await cdpDirectFetch('https://example.com', {});
+
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(result).toBeNull();
+  });
+
+  it('yields nothing when no CDP transport is available', async () => {
+    const close = vi.fn(async () => {});
+    const launch = vi.fn(async (_opts: Parameters<CdpDirectFetchDeps['launch']>[0]) => ({
+      ok: true as const,
+      chrome: {
+        pid: 4242,
+        cdpUrl: 'http://127.0.0.1:9222',
+        wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/ABC',
+        profileDir: '/tmp/fake-profile',
+        close,
+      },
+    }));
+    _setCdpDirectFetchDepsForTests({ launch, connectTransport: async () => null });
+
+    const result = await cdpDirectFetch('https://example.com', {});
+
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(result).toBeNull();
+    expect(close).toHaveBeenCalled();
   });
 });

@@ -1,5 +1,7 @@
+
 import { createLogger } from '../logger.js';
 import { getConfig } from '../config.js';
+import { getBrowserEngine } from './browser-engine.js';
 import { stealthLaunchArgs } from './stealth.js';
 import { discoverSessions } from './cdp-client.js';
 import { launchInstalledChrome, type InstalledChrome, type LaunchOptions, type LaunchResult } from './installed-chrome.js';
@@ -592,7 +594,13 @@ async function defaultConnectTransport(
 
 function fetchDeps(): CdpDirectFetchDeps {
   return {
-    launch: (opts) => launchInstalledChrome(opts),
+    // The rung must only ever drive an AUTHENTIC installed Chromium, so the
+    // engine resolves the binary (override > native > flatpak) instead of the
+    // launcher's native-only search.
+    launch: (opts) =>
+      launchInstalledChrome(opts, {
+        locate: async () => getBrowserEngine().resolveAuthenticChromiumPath(),
+      }),
     connectTransport: defaultConnectTransport,
     ..._testFetchDeps,
   };

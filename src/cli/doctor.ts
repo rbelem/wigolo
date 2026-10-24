@@ -12,7 +12,7 @@ import { resolveContainerCli } from '../searxng/docker.js';
 import { getConfig } from '../config.js';
 import { RemoteRerankProvider } from '../search/reranker/remote-rerank-provider.js';
 import { RemoteEmbedProvider } from '../embedding/remote-embed-provider.js';
-import { assertHostedUrl } from '../providers/hosted-http.js';
+import { assertHostedUrl, isLoopbackHost } from '../providers/hosted-http.js';
 import { rerankerIsHosted } from '../search/rerank-mode.js';
 import { initDatabase, closeDatabase } from '../cache/db.js';
 import { isNativeAbiMismatch } from '../util/native-abi.js';

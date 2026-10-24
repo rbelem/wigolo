@@ -393,4 +393,3 @@ describe('doctor — SearXNG process state is not a hard failure', () => {
     expect(outBuffer).toMatch(/Overall: OK/);
   });
 });
-

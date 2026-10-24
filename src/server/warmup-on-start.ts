@@ -9,6 +9,7 @@ import { anySignal } from '../util/abort.js';
 import { isShuttingDown, shutdownSignal } from '../util/shutdown.js';
 import { warmBingSession } from '../search/engines/bing.js';
 import { warmDuckDuckGoSession } from '../search/engines/duckduckgo.js';
+import { rerankerModeSpec } from '../search/rerank-mode.js';
 
 const log = createLogger('server');
 
@@ -173,7 +174,10 @@ async function warmEmbed(): Promise<void> {
 }
 
 async function warmRerank(): Promise<void> {
-  if (getConfig().reranker !== 'onnx') return;
+  // Only the on-device mode has a model to load; a hosted mode warms nothing
+  // locally and `none` has no provider at all.
+  const spec = rerankerModeSpec(getConfig().reranker);
+  if (!spec?.scores || spec.hosted) return;
   const start = Date.now();
   try {
     const mod = await import('../providers/rerank-provider.js');

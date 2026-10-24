@@ -10,14 +10,7 @@ import { createLogger } from '../logger.js';
 import { getConfig } from '../config.js';
 import type { Config } from '../config.js';
 import { createIdleUnload, withIdleTracking, type IdleUnload } from './idle-unload.js';
-
-/** Modes served by a hosted endpoint rather than an in-process ONNX model. */
-const HOSTED_RERANK_MODES = new Set<Config['reranker']>([
-  'remote',
-  'workers-ai',
-  'decision',
-  'jev',
-]);
+import { rerankerIsHosted } from '../search/rerank-mode.js';
 
 const log = createLogger('providers');
 export interface RerankCandidate {
@@ -148,7 +141,7 @@ export function getRerankProvider(opts: { localOnly?: boolean } = {}): Promise<R
   const startedAt = generation;
   cached = (async () => {
     let provider: RerankProvider;
-    if (HOSTED_RERANK_MODES.has(config.reranker)) {
+    if (rerankerIsHosted(config.reranker)) {
       // Hosted path: no model is loaded, so there is nothing to warm beyond
       // config validation and no native session to release.
       provider = await loadHostedRerankProvider(config.reranker);

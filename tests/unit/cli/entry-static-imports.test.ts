@@ -51,8 +51,12 @@ describe('entry point static imports', () => {
       ...packagesReachedFrom(join(SRC, 'index.ts')),
       ...packagesReachedFrom(join(SRC, 'cli', 'mcp.ts')),
     ]);
-    // Control: the walk does reach packages the server really loads eagerly.
-    expect(packages.has('@modelcontextprotocol/sdk/server/index.js') || [...packages].some((p) => p.startsWith('@modelcontextprotocol/'))).toBe(true);
+    // Control: the walk genuinely reaches packages loaded eagerly: the proxy
+    // dispatcher's undici from the entry and/or the MCP SDK the server module
+    // statically imports. Command modules and the prompt library are dynamic
+    // imports in the lazy CLI graph (see the lazy-import guard), so inquirer
+    // must be absent from both walks.
+    expect(packages.has('undici') || [...packages].some((p) => p.startsWith('@modelcontextprotocol/'))).toBe(true);
     expect([...packages].filter((p) => p.startsWith('@inquirer/'))).toEqual([]);
   });
 });

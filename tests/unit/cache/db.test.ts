@@ -11,7 +11,7 @@ import { CoreSearchProvider } from '../../../src/search/core/core-provider.js';
 import { LegacySearxngProvider } from '../../../src/search/legacy/searxng-provider.js';
 import { getConfig } from '../../../src/config.js';
 import { buildSearchCacheKey, cacheSearchResults, getCachedSearchResults } from '../../../src/cache/store.js';
-import Database from 'better-sqlite3';
+import Database from '../../../src/util/sqlite.js';
 
 vi.mock('better-sqlite3', { spy: true });
 const search = vi.hoisted(() => vi.fn(async () => []));

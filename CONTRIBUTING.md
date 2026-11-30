@@ -6,8 +6,8 @@ up, how to propose changes, and the contribution terms.
 ## Development setup
 
 Requires **Bun ≥ 1.4** (primary runtime, package manager, and script runner).
-Node 22+ is still needed for the `@yao-pkg/pkg` single-file binary channel and
-for `npm publish`; everything else runs under Bun.
+Node.js ≥ 22 is still needed for the `@yao-pkg/pkg` single-file binary channel
+and for `npm publish`; everything else runs under Bun.
 
 ```bash
 bun install                  # uses bun.lock (frozen in CI)

@@ -91,7 +91,16 @@ function keepReadingHandler(handler: Dispatcher.DispatchHandler, maxBytes: numbe
   });
 }
 
+/**
+ * Bun resolves `undici` to its own compatibility shim, whose dispatchers have no
+ * `compose`; Bun's global `fetch` is native and never goes through undici, so
+ * the Node backpressure crash this module guards cannot happen there. Leave the
+ * dispatcher untouched instead of crashing at boot.
+ */
+const usesUndiciFetch = typeof (process.versions as { bun?: string }).bun !== 'string';
+
 function flowing(dispatcher: Dispatcher, maxBytes: () => number): Dispatcher {
+  if (!usesUndiciFetch) return dispatcher;
   return dispatcher.compose((dispatch) => (opts, handler) =>
     dispatch(opts, keepReadingHandler(handler, maxBytes())));
 }
@@ -126,6 +135,10 @@ let installed = false;
  */
 export function installBodyFlowGlobally(): void {
   if (installed) return;
+  if (!usesUndiciFetch) {
+    installed = true;
+    return;
+  }
   // Without a proxy the current global may be Node's built-in dispatcher, whose `compose` hands
   // over a handler shape the wrapper does not take, so a new one replaces it.
   const base = hasProxyDispatcher() ? getGlobalDispatcher() : new Agent();

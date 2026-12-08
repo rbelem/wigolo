@@ -33,7 +33,7 @@ export type CoreVertical = 'general' | 'code' | 'news' | 'papers' | 'images' | '
  * `assertPoolCoversCoreNames()`.
  */
 export const CORE_ENGINE_NAMES_BY_VERTICAL: Readonly<Record<CoreVertical, readonly string[]>> = {
-  general: ['bing', 'duckduckgo', 'wikipedia', 'mojeek', 'marginalia', 'brave', 'deepseek'],
+  general: ['bing', 'duckduckgo', 'wikipedia', 'mojeek', 'marginalia', 'mwmbl', 'brave', 'deepseek'],
   code: ['github-code', 'stackoverflow', 'devdocs', 'duckduckgo', 'brave', 'deepseek', 'mdn', 'crates-io'],
   news: ['hn-algolia', 'lobsters', 'bing_news', 'duckduckgo', 'mojeek', 'rss-feed'],
   papers: ['arxiv', 'semantic-scholar', 'openalex', 'dblp', 'openreview'],

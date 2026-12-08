@@ -105,6 +105,17 @@ vi.mock('../../../src/fetch/browser-acquire.js', async (importOriginal) => ({
     state.bundledEngines ? types.every((t) => state.bundledEngines!.includes(t)) : state.bundledPresent),
 }));
 
+vi.mock('../../../src/fetch/browser-engine.js', () => ({
+  // The engine owns binary selection now: a non-forced launch prefers the
+  // resolved installed build, while the bundled retry bypasses the engine.
+  getBrowserEngine: () => ({
+    launchBestChromium: (attempt: (opts: { executablePath?: string }) => Promise<unknown>) =>
+      attempt({ executablePath: '/fake/installed-chrome' }),
+    resolveAuthenticChromiumPath: () => '/fake/installed-chrome',
+    installedCandidates: () => [],
+  }),
+}));
+
 import { MultiBrowserPool, ChallengeBlockedError } from '../../../src/fetch/browser-pool.js';
 
 function resetState() {
@@ -348,7 +359,9 @@ describe('cdp-direct challenge: retry once on the bundled browser', () => {
     state.cdpDirectChallenged = false;
     state.cdpDirectReturnsNull = true;
     await pool.fetchWithBrowser('https://plain.example', { stealth: true });
-    expect(state.launchOpts.map((o) => o.channel)).toEqual([undefined, 'chrome']);
+    // The bundled retry bypasses the engine (no executablePath); the later
+    // read resolves the installed build through it again.
+    expect(state.launchOpts.map((o) => o.executablePath)).toEqual([undefined, '/fake/installed-chrome']);
     await pool.shutdown();
   });
 });

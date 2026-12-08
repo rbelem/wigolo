@@ -107,7 +107,9 @@ describe('BrowserPool', () => {
       vi.useRealTimers();
       expect(resolved).not.toHaveBeenCalled();
       // The third request must already be queued before we free a slot.
-      expect(pool['pools'].get('chromium')!.waitQueue).toHaveLength(1);
+      // The fork defaults to Kitesurf, so peek the pool that was actually
+      // created rather than assuming the chromium key.
+      expect((pool['pools'].get('chromium') ?? [...pool['pools'].values()][0])!.waitQueue).toHaveLength(1);
       pool.release(ctx1);
       const ctx3 = await pending;
       expect(resolved).toHaveBeenCalledTimes(1);
@@ -228,8 +230,14 @@ describe('BrowserPool', () => {
     beforeEach(requireBrowser);
     it('closes all contexts and the browser', async () => {
       process.env.MAX_BROWSERS = '3';
+      // Pin chromium like the storage-state test above: the fork defaults to
+      // Kitesurf, whose CDP contexts do not emit the close events this
+      // chromium-pool shutdown test waits on.
+      process.env.WIGOLO_BROWSER_TYPES = 'chromium';
       resetConfig();
       pool = new BrowserPool();
+      delete process.env.WIGOLO_BROWSER_TYPES;
+      resetConfig();
 
       const ctx1 = await pool.acquire();
       const ctx2 = await pool.acquire();

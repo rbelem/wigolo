@@ -13,7 +13,19 @@ import { getConfig } from '../../../src/config.js';
 import { buildSearchCacheKey, cacheSearchResults, getCachedSearchResults } from '../../../src/cache/store.js';
 import Database from '../../../src/util/sqlite.js';
 
-vi.mock('better-sqlite3', { spy: true });
+// Mock the runtime-neutral wrapper, not better-sqlite3: util/sqlite loads its
+// driver through createRequire, which bypasses vi.mock. The wrapper delegates
+// to the real class by default; the read-only/locked tests below stub one
+// construction to return their pre-made reader.
+vi.mock('../../../src/util/sqlite.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/util/sqlite.js')>();
+  const RealDatabase = actual.default;
+  const construct = function (this: unknown, ...args: unknown[]) {
+    return Reflect.construct(RealDatabase, args);
+  };
+  const MockDatabase = Object.assign(vi.fn(construct), { __real: RealDatabase });
+  return { ...actual, default: MockDatabase };
+});
 const search = vi.hoisted(() => vi.fn(async () => []));
 vi.mock('../../../src/search/core/verticals/general.js', () => ({
   getGeneralEngines: () => [{ engine: { name: 'duckduckgo', search }, quality: 'medium' }],
@@ -73,7 +85,16 @@ describe('database', () => {
       }
       expect(search).not.toHaveBeenCalled();
     } finally {
-      vi.restoreAllMocks();
+      // Re-arm the wrapper mock (restoreAllMocks would strip its implementation).
+      const mockDb = vi.mocked(Database) as unknown as {
+        mockReset: () => void;
+        mockImplementation: (fn: (...args: unknown[]) => unknown) => void;
+        __real: new (...args: unknown[]) => unknown;
+      };
+      mockDb.mockReset();
+      mockDb.mockImplementation(function (this: unknown, ...args: unknown[]) {
+        return Reflect.construct(mockDb.__real, args);
+      });
       closeDatabase();
       writer?.close();
       _resetMigrationGuard();

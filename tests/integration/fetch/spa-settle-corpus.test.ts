@@ -26,6 +26,10 @@ afterAll(async () => {
 });
 beforeEach(requireBrowser);
 beforeEach(() => {
+  // These captures spy on Playwright Page methods (goto/waitForLoadState/
+  // waitForFunction); the fork's default Kitesurf CDP pages do not implement
+  // that surface, so pin the chromium pool this corpus was written against.
+  process.env.WIGOLO_BROWSER_TYPES = 'chromium';
   process.env.PLAYWRIGHT_NAV_TIMEOUT_MS = '10000';
   process.env.PLAYWRIGHT_LOAD_TIMEOUT_MS = '5000';
   resetConfig();

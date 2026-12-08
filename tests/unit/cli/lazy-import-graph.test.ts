@@ -117,11 +117,10 @@ describe('CLI static import graph', () => {
     // (including better-sqlite3 and sqlite-vec, via the shutdown path) is
     // loaded dynamically at the point of use.
     //
-    // `undici` is the sole exception: upstream's proxy dispatcher is a light
-    // (~2 MB) module that must be installed before the first fetch, and is
-    // intentionally imported at the top level so the proxy is honored on
-    // every request. Keep this allowlist to that one package only.
-    expect([...reachable.keys()]).toEqual(['undici']);
+    // Upstream has since made even the proxy-dispatcher install lazy (it is
+    // imported dynamically at the entry's point of use), so the statically
+    // reachable set is now empty rather than the former undici exception.
+    expect([...reachable.keys()]).toEqual([]);
   });
 
   it('keeps the boot path small', () => {

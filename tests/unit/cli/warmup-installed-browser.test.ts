@@ -129,6 +129,7 @@ describe('warmup browser detection', () => {
     // The tier's probe launched the installed build, not the bundled one.
     expect(chromiumLaunch).toHaveBeenCalledWith({
       headless: true,
+      timeout: 30_000,
       executablePath: flatpakChrome.path,
     });
     // No chromium download.

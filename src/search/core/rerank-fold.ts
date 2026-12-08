@@ -179,8 +179,12 @@ export async function foldRerankIntoOrdering(
       try {
         const { getRerankProvider } = await import('../../providers/rerank-provider.js');
         declaredDomain = (await getRerankProvider()).scoreDomain ?? declaredDomain;
-      } catch {
-        // Leave the reporting to the first real call, which knows the mode.
+      } catch (err) {
+        // Provider construction failed: retrying it inside the first variant
+        // would double-obtain and could flip the reported ranking path, so
+        // degrade here with the same report the first call would have made.
+        log.warn('rerank-fold failed, keeping composite ordering', { error: String(err) });
+        return results;
       }
     }
     const now = opts.now ?? Date.now;

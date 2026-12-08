@@ -54,6 +54,7 @@ const ENGINE_QUALITY: Record<string, EngineQualityTier> = {
   // descriptions → high, same class as wikipedia/mdn.
   'crates-io': 'high',
   bing: 'medium',
+  bing_browser: 'medium',
   bing_news: 'medium',
   duckduckgo: 'medium',
   brave: 'medium',

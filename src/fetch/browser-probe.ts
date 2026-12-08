@@ -81,7 +81,7 @@ export async function probeBrowser(
       }
       return { onDisk: true, launchable: true, execPath: executablePath, origin: 'installed' };
     } catch (err) {
-      launching.then((b) => b.close()).catch(() => {});
+      Promise.resolve(launching).then((b) => b.close()).catch(() => {});
       return {
         onDisk: true,
         launchable: false,
@@ -163,7 +163,7 @@ async function probeBundled(api: BrowserType, timeout: number): Promise<BrowserP
     }
     return { onDisk: true, launchable: true, execPath, origin: 'bundled' };
   } catch (err) {
-    launching.then((b) => b.close()).catch(() => {});
+    Promise.resolve(launching).then((b) => b.close()).catch(() => {});
     return {
       onDisk: true,
       launchable: false,

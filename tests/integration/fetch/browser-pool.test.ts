@@ -176,6 +176,9 @@ describe('BrowserPool', () => {
 
     it('sends the storage state cookies, and only on that fetch (#526)', async () => {
       process.env.MAX_BROWSERS = '3';
+      // The fork defaults to Kitesurf, whose CDP engine owns its own cookie
+      // store; this test pins the local engine that accepts a storage state.
+      process.env.WIGOLO_BROWSER_TYPES = 'chromium';
       resetConfig();
 
       server = await startServer((req, res) => {
@@ -201,6 +204,8 @@ describe('BrowserPool', () => {
         const anonymous = await pool.fetchWithBrowser(url);
         expect(anonymous.html).toContain('cookie=[]');
       } finally {
+        delete process.env.WIGOLO_BROWSER_TYPES;
+        resetConfig();
         rmSync(dir, { recursive: true, force: true });
       }
     }, 30000);

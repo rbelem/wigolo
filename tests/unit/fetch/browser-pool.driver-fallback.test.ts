@@ -182,6 +182,8 @@ describe('dedicated stealth fallback launches during a server stop', () => {
   it('the installed browser failing as the stop begins does not start the bundled one', async () => {
     process.env.WIGOLO_STEALTH_DRIVER = 'playwright';
     process.env.WIGOLO_BROWSER_CHANNEL = 'chrome';
+    // A real file: the engine only requires that the override is on disk.
+    process.env.WIGOLO_CHROME_PATH = '/bin/sh';
     resetConfig();
     state.onLaunch = () => {
       beginShutdown();
@@ -191,7 +193,8 @@ describe('dedicated stealth fallback launches during a server stop', () => {
 
     await expect(pool.fetchWithBrowser('https://blocked.example', { stealth: true })).rejects.toThrow(/shutting down/);
     expect(state.standardLaunches).toHaveLength(1);
-    expect(state.standardLaunches[0]).toMatchObject({ channel: 'chrome' });
+    expect(state.standardLaunches[0]).toMatchObject({ executablePath: '/bin/sh' });
+    delete process.env.WIGOLO_CHROME_PATH;
     await pool.shutdown();
   });
 });

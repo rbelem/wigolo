@@ -29,13 +29,13 @@ describe('multi-browser integration', () => {
       expect(selector.select()).toBe('chromium');
     });
 
-    it('default config produces single-type chromium selector', () => {
+    it('default config produces single-type kitesurf selector', () => {
       const config = getConfig();
-      expect(config.browserTypes).toEqual(['chromium']);
+      expect(config.browserTypes).toEqual(['kitesurf']);
 
       const selector = new BrowserSelector(config.browserTypes, 'round-robin');
       for (let i = 0; i < 10; i++) {
-        expect(selector.select()).toBe('chromium');
+        expect(selector.select()).toBe('kitesurf');
       }
     });
 
@@ -46,11 +46,11 @@ describe('multi-browser integration', () => {
       expect(config.browserTypes).toEqual(['chromium', 'firefox']);
     });
 
-    it('all-invalid env falls back to chromium', () => {
+    it('all-invalid env falls back to kitesurf', () => {
       process.env.WIGOLO_BROWSER_TYPES = 'invalid1,invalid2';
       resetConfig();
       const config = getConfig();
-      expect(config.browserTypes).toEqual(['chromium']);
+      expect(config.browserTypes).toEqual(['kitesurf']);
     });
   });
 

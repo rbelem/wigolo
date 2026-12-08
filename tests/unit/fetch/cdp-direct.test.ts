@@ -189,10 +189,12 @@ describe('cdp-direct — graceful optional-dependency fallback', () => {
 /** The rung's seam: a launcher plus a transport, both injected. */
 describe('cdp-direct — launch seam', () => {
   beforeEach(() => {
+    process.env.WIGOLO_BROWSER_CHANNEL = 'auto';
     resetConfig();
     _setCdpDirectFetchDepsForTests(undefined);
   });
   afterEach(() => {
+    delete process.env.WIGOLO_BROWSER_CHANNEL;
     resetConfig();
     _setCdpDirectFetchDepsForTests(undefined);
   });

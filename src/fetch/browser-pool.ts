@@ -287,18 +287,48 @@ function getLauncher(type: BrowserType) {
  * types there is no local process to launch: the engine runs as its own Worker
  * (locally via `wrangler dev`, or at a configured endpoint). The endpoint is
  * deliberately configurable so a local engine is the default while a remote
- * one remains an explicit opt-in.
+ * one remains an explicit opt-in. An http(s) origin is discovered via
+ * `/json/version`; a ws(s) endpoint is used as-is.
  */
+export async function resolveCdpEndpoint(endpoint: string): Promise<string> {
+  let parsed: URL;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    throw new Error('WIGOLO_KITESURF_CDP_URL must be a ws://, wss://, http:// or https:// URL');
+  }
+  if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') return endpoint;
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('WIGOLO_KITESURF_CDP_URL must be a ws://, wss://, http:// or https:// URL');
+  }
+  const resp = await fetch(new URL('/json/version', parsed.origin), {
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!resp.ok) {
+    throw new Error(`CDP discovery failed for ${parsed.origin}: HTTP ${resp.status}`);
+  }
+  const body: unknown = await resp.json();
+  const candidate = (body as { webSocketDebuggerUrl?: unknown } | null)?.webSocketDebuggerUrl;
+  if (typeof candidate !== 'string' || candidate.length === 0) {
+    throw new Error(`CDP discovery failed for ${parsed.origin}: missing webSocketDebuggerUrl`);
+  }
+  let discovered: URL;
+  try {
+    discovered = new URL(candidate);
+  } catch {
+    throw new Error(`CDP discovery failed for ${parsed.origin}: invalid webSocketDebuggerUrl`);
+  }
+  if (discovered.protocol !== 'ws:' && discovered.protocol !== 'wss:') {
+    throw new Error(`CDP discovery failed for ${parsed.origin}: invalid webSocketDebuggerUrl`);
+  }
+  return candidate;
+}
+
 async function connectKitesurf(): Promise<Browser> {
   const endpoint = getConfig().kitesurfCdpUrl ?? KITESURF_DEFAULT_CDP_URL;
-  try {
-    const parsed = new URL(endpoint);
-    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') throw new Error();
-  } catch {
-    throw new Error('WIGOLO_KITESURF_CDP_URL must be a ws:// or wss:// URL');
-  }
-  log.info('connecting to Kitesurf CDP engine', { endpoint: redactUrl(endpoint) });
-  return chromium.connectOverCDP(endpoint, { timeout: 30_000 });
+  const resolvedEndpoint = await resolveCdpEndpoint(endpoint);
+  log.info('connecting to Kitesurf CDP engine', { endpoint: redactUrl(resolvedEndpoint) });
+  return chromium.connectOverCDP(resolvedEndpoint, { timeout: 30_000 });
 }
 
 interface TypePool {
@@ -435,6 +465,7 @@ export class MultiBrowserPool {
     // resolution + proxy env entirely. Idle eviction just disconnects.
     const browser = await connectKitesurf();
     const typePool = this.pools.get('kitesurf');
+    if (typePool) typePool.browser = browser;
     if (typePool && typePool.activeCount === 0 && typePool.pool.length === 0) {
       this.browserEvictors.get('kitesurf')?.touch();
     }
@@ -445,9 +476,17 @@ export class MultiBrowserPool {
     if (type === 'kitesurf') {
       // Kitesurf is the default type; an unavailable engine must not make
       // every browser fetch fail. Degrade to a local Chromium instead.
+      const kitesurfPool = this.pools.get('kitesurf')!;
+      if (kitesurfPool.browser) return kitesurfPool.browser;
+      if (isShuttingDown()) throw shutdownSignal().reason;
+      if (this.shutdownCalled) throw new Error('browser pool is shut down');
+      kitesurfPool.launching ??= this.launchKitesurf().finally(() => {
+        kitesurfPool.launching = null;
+      });
       try {
-        return await this.launchKitesurf();
+        return await kitesurfPool.launching;
       } catch (err) {
+        kitesurfPool.browser = null;
         log.warn('Kitesurf CDP engine unavailable, falling back to Chromium', {
           error: err instanceof Error ? err.message : String(err),
         });
@@ -632,6 +671,7 @@ export class MultiBrowserPool {
         }
       }
     }, idleTimeoutMs);
+    timer.unref?.();
 
     typePool.idleTimers.set(ctx, timer);
   }

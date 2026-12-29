@@ -126,7 +126,7 @@
     "openai": "^6.35.0",
     "ora": "^9.3.0",
     "pdf-parse": "^2.4.5",
-    "playwright": "1.60.0",
+    "playwright": "1.66.1",
     "react": "^18.3.1",
     "sharp": "^0.34.5",
     "sqlite-vec": "^0.1.9",
@@ -154,7 +154,7 @@
     "@napi-rs/keyring": "^1.3.0",
     "bloodwright-core": "0.2.0",
     "chrome-remote-interface": "^0.33.3",
-    "patchright": "1.60.2",
+    "patchright": "1.66.1",
     "wreq-js": "2.3.1"
   },
   "overrides": {

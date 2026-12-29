@@ -212,7 +212,9 @@ export interface PoolTypeStat {
 
 const log = createLogger('fetch');
 
-/** Default CDP endpoint of a locally running cloudflare/kitesurf engine. */
+/** Default CDP endpoint of a locally running Blood Browser engine (http origin, so discovery runs per connect — the Blood Browser uuid changes per start). */
+const BLOOD_BROWSER_DEFAULT_CDP_URL = 'http://127.0.0.1:9222';
+/** Default CDP endpoint of a locally running Kitesurf engine (ws endpoint, used as-is). */
 const KITESURF_DEFAULT_CDP_URL = 'ws://127.0.0.1:8787/devtools/browser';
 
 function isSuccessStatus(status: number): boolean {
@@ -275,31 +277,35 @@ function getLauncher(type: BrowserType) {
   switch (type) {
     case 'firefox': return firefox;
     case 'webkit': return webkit;
-    // Kitesurf is driven over CDP (see connectKitesurf); chromium is the
-    // Playwright API that speaks CDP when the type is ever resolved here.
+    // Blood Browser and Kitesurf are driven over CDP (see connectBloodBrowser/connectKitesurf);
+    // chromium is the Playwright API that speaks CDP when the type is ever resolved here.
+    case 'blood-browser':
     case 'kitesurf':
     default: return chromium;
   }
 }
 
 /**
- * Attach to a cloudflare/kitesurf engine over CDP. Unlike the other browser
- * types there is no local process to launch: the engine runs as its own Worker
- * (locally via `wrangler dev`, or at a configured endpoint). The endpoint is
+ * Attach to a CDP engine (Blood Browser or Kitesurf) over CDP. Unlike the other browser types there is
+ * no local process to launch: the engine runs as its own process (locally, or
+ * at a configured endpoint). The endpoint is
  * deliberately configurable so a local engine is the default while a remote
  * one remains an explicit opt-in. An http(s) origin is discovered via
  * `/json/version`; a ws(s) endpoint is used as-is.
  */
-export async function resolveCdpEndpoint(endpoint: string): Promise<string> {
+export async function resolveCdpEndpoint(
+  endpoint: string,
+  envVarName: string = 'WIGOLO_BLOOD_BROWSER_CDP_URL',
+): Promise<string> {
   let parsed: URL;
   try {
     parsed = new URL(endpoint);
   } catch {
-    throw new Error('WIGOLO_KITESURF_CDP_URL must be a ws://, wss://, http:// or https:// URL');
+    throw new Error(`${envVarName} must be a ws://, wss://, http:// or https:// URL`);
   }
   if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') return endpoint;
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('WIGOLO_KITESURF_CDP_URL must be a ws://, wss://, http:// or https:// URL');
+    throw new Error(`${envVarName} must be a ws://, wss://, http:// or https:// URL`);
   }
   const resp = await fetch(new URL('/json/version', parsed.origin), {
     signal: AbortSignal.timeout(10_000),
@@ -324,9 +330,16 @@ export async function resolveCdpEndpoint(endpoint: string): Promise<string> {
   return candidate;
 }
 
+async function connectBloodBrowser(): Promise<Browser> {
+  const endpoint = getConfig().bloodBrowserCdpUrl ?? BLOOD_BROWSER_DEFAULT_CDP_URL;
+  const resolvedEndpoint = await resolveCdpEndpoint(endpoint, 'WIGOLO_BLOOD_BROWSER_CDP_URL');
+  log.info('connecting to Blood Browser CDP engine', { endpoint: redactUrl(resolvedEndpoint) });
+  return chromium.connectOverCDP(resolvedEndpoint, { timeout: 30_000 });
+}
+
 async function connectKitesurf(): Promise<Browser> {
   const endpoint = getConfig().kitesurfCdpUrl ?? KITESURF_DEFAULT_CDP_URL;
-  const resolvedEndpoint = await resolveCdpEndpoint(endpoint);
+  const resolvedEndpoint = await resolveCdpEndpoint(endpoint, 'WIGOLO_KITESURF_CDP_URL');
   log.info('connecting to Kitesurf CDP engine', { endpoint: redactUrl(resolvedEndpoint) });
   return chromium.connectOverCDP(resolvedEndpoint, { timeout: 30_000 });
 }
@@ -386,8 +399,8 @@ export class MultiBrowserPool {
   }
 
   /**
-   * Create the pool + idle evictor for a browser type if absent. The Kitesurf
-   * fallback needs a Chromium pool even when Chromium is not configured.
+   * Create the pool + idle evictor for a browser type if absent. The Blood Browser and
+   * Kitesurf CDP fallbacks need a Chromium pool even when Chromium is not configured.
    */
   private ensurePool(type: BrowserType): void {
     if (this.pools.has(type)) return;
@@ -460,36 +473,37 @@ export class MultiBrowserPool {
     return this.selector.select();
   }
 
-  private async launchKitesurf(): Promise<Browser> {
+  private async launchCdpEngine(type: 'blood-browser' | 'kitesurf'): Promise<Browser> {
     // CDP attach, not a local launch: bypass launcher + installed-browser
     // resolution + proxy env entirely. Idle eviction just disconnects.
-    const browser = await connectKitesurf();
-    const typePool = this.pools.get('kitesurf');
+    const browser = type === 'blood-browser' ? await connectBloodBrowser() : await connectKitesurf();
+    const typePool = this.pools.get(type);
     if (typePool) typePool.browser = browser;
     if (typePool && typePool.activeCount === 0 && typePool.pool.length === 0) {
-      this.browserEvictors.get('kitesurf')?.touch();
+      this.browserEvictors.get(type)?.touch();
     }
     return browser;
   }
 
   private async launchBrowser(type: BrowserType): Promise<Browser> {
-    if (type === 'kitesurf') {
-      // Kitesurf is the default type; an unavailable engine must not make
+    if (type === 'blood-browser' || type === 'kitesurf') {
+      // Blood Browser is the default type; an unavailable CDP engine must not make
       // every browser fetch fail. Degrade to a local Chromium instead.
-      const kitesurfPool = this.pools.get('kitesurf')!;
-      if (kitesurfPool.browser) return kitesurfPool.browser;
+      const cdpPool = this.pools.get(type)!;
+      if (cdpPool.browser) return cdpPool.browser;
       if (isShuttingDown()) throw shutdownSignal().reason;
       if (this.shutdownCalled) throw new Error('browser pool is shut down');
-      kitesurfPool.launching ??= this.launchKitesurf().finally(() => {
-        kitesurfPool.launching = null;
+      cdpPool.launching ??= this.launchCdpEngine(type).finally(() => {
+        cdpPool.launching = null;
       });
       try {
-        return await kitesurfPool.launching;
+        return await cdpPool.launching;
       } catch (err) {
-        kitesurfPool.browser = null;
-        log.warn('Kitesurf CDP engine unavailable, falling back to Chromium', {
-          error: err instanceof Error ? err.message : String(err),
-        });
+        cdpPool.browser = null;
+        log.warn(
+          `${type === 'blood-browser' ? 'Blood Browser' : 'Kitesurf'} CDP engine unavailable, falling back to Chromium`,
+          { error: err instanceof Error ? err.message : String(err) },
+        );
         type = 'chromium';
         this.ensurePool(type);
       }
@@ -945,10 +959,13 @@ export class MultiBrowserPool {
     // failed remote connection never degrades an authenticated fetch to anonymous.
     const localContext = async (type: BrowserType): Promise<BrowserContext> => {
       if (!options.storageStatePath) return this.acquireForType(type);
-      if (type === 'kitesurf') {
+      if (type === 'blood-browser' || type === 'kitesurf') {
         // Never seed a user's cookies into a CDP engine's own context store
         // (especially if the endpoint is remote) — the engine owns sessions.
-        log.warn('auth storage state not applied: the Kitesurf CDP engine owns its own cookies', { url });
+        log.warn(
+          `auth storage state not applied: the ${type === 'blood-browser' ? 'Blood Browser' : 'Kitesurf'} CDP engine owns its own cookies`,
+          { url },
+        );
         return this.acquireForType(type);
       }
       const authCtx = await this.openAuthContext(type, options.storageStatePath, options.signal);
@@ -975,9 +992,13 @@ export class MultiBrowserPool {
     // Stealth applies only to the launch path — the CDP path connects to an
     // external browser that owns its own fingerprint. The hosted scraping-browser
     // rung is likewise external, so it also disables the local stealth launch.
-    // Kitesurf is CDP-backed too, and has no fingerprint to harden.
+    // Blood Browser and Kitesurf are CDP-backed too, and have no fingerprint to harden.
     const useStealth =
-      options.stealth === true && !options.cdpUrl && !scrapingWss && selectedType !== 'kitesurf';
+      options.stealth === true &&
+      !options.cdpUrl &&
+      !scrapingWss &&
+      selectedType !== 'blood-browser' &&
+      selectedType !== 'kitesurf';
 
     if (options.cdpUrl) {
       // CDP is always Chromium
@@ -1989,8 +2010,8 @@ export class BrowserPool extends MultiBrowserPool {
 
   constructor(options?: BrowserPoolOptions) {
     // The one-shot CLI and shell use this wrapper. Honor WIGOLO_BROWSER_TYPES
-    // like the MCP/daemon pool does, so a configured first type (e.g. kitesurf)
-    // is actually used instead of silently falling back to chromium.
+    // like the MCP/daemon pool does, so a configured first type (e.g. blood-browser or
+    // kitesurf) is actually used instead of silently falling back to chromium.
     const type = options?.browserType ?? getConfig().browserTypes[0] ?? 'chromium';
     super({
       browserTypes: [type],

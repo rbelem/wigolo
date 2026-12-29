@@ -37,9 +37,11 @@ const BROWSER_ENGINES: Record<BrowserType, { executablePath(): string }> = {
   chromium,
   firefox,
   webkit,
-  // Kitesurf is CDP-backed: the engine runs in its own Worker, so there is no
-  // local Playwright binary to install or probe. Any path works here because
-  // the disk probe skips kitesurf; it only exists to keep this map exhaustive.
+  // blood-browser and kitesurf are CDP-backed: the engine runs separately, so
+  // there is no local Playwright binary to install or probe. Any path works
+  // here because the disk probe skips them; these entries only keep this map
+  // exhaustive.
+  'blood-browser': chromium,
   kitesurf: chromium,
 };
 
@@ -71,7 +73,7 @@ export function browserInstalledOnDisk(
     return configured.every(type => {
       // A CDP-backed engine has no local binary: its availability is decided
       // by the endpoint when connecting, not by an on-disk probe.
-      if (type === 'kitesurf') return true;
+      if (type === 'blood-browser' || type === 'kitesurf') return true;
       const exec = BROWSER_ENGINES[type].executablePath();
       return !!exec && existsSync(exec);
     });

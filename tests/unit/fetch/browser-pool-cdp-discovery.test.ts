@@ -93,6 +93,7 @@ vi.mock('../../../src/fetch/browser-engine.js', () => ({
 }));
 
 import { BrowserPool, resolveCdpEndpoint } from '../../../src/fetch/browser-pool.js';
+import { chromium } from 'playwright';
 
 function resetState() {
   state.launchCalls = 0;
@@ -116,6 +117,8 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv };
+    delete process.env.WIGOLO_BLOOD_BROWSER_CDP_URL;
+    delete process.env.WIGOLO_BLOOD_CDP_URL;
     delete process.env.WIGOLO_KITESURF_CDP_URL;
     delete process.env.WIGOLO_BROWSER_TYPES;
     delete process.env.WIGOLO_CDP_DIRECT;
@@ -174,7 +177,7 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
   it('invalid scheme (ftp:) rejects with the new message and makes no fetch', async () => {
     fetchMock.mockRejectedValue(new Error('fetch must not be called'));
     await expect(resolveCdpEndpoint('ftp://127.0.0.1:9223/devtools/browser/x')).rejects.toThrow(
-      'WIGOLO_KITESURF_CDP_URL must be a ws://, wss://, http:// or https:// URL',
+      'WIGOLO_BLOOD_BROWSER_CDP_URL must be a ws://, wss://, http:// or https:// URL',
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -217,9 +220,9 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
 
   it('http origin via the pool: the discovered ws URL is what connectOverCDP receives', async () => {
     fetchMock.mockResolvedValue(discoveryOk('ws://127.0.0.1:9223/devtools/browser/discovered-uuid'));
-    process.env.WIGOLO_KITESURF_CDP_URL = 'http://127.0.0.1:9223';
+    process.env.WIGOLO_BLOOD_BROWSER_CDP_URL = 'http://127.0.0.1:9223';
     resetConfig();
-    const pool = new BrowserPool({ browserType: 'kitesurf' });
+    const pool = new BrowserPool({ browserType: 'blood-browser' });
     await pool.acquire();
     expect(fetchedUrl()).toBe('http://127.0.0.1:9223/json/version');
     expect(state.connectCalls).toHaveLength(1);
@@ -228,16 +231,16 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
     expect(state.cdpBrowsers[0].close).toHaveBeenCalledTimes(1);
   });
 
-  // WHY: launchKitesurf used to return the CDP browser without storing it on
+  // WHY: launchBloodBrowser used to return the CDP browser without storing it on
   // the type pool, so shutdown()/idle-close never closed it; the open CDP
   // websocket handle kept the CLI process alive after a successful fetch
-  // (the Blood hang). The fix stores the browser (typePool.browser), and
+  // (the Blood Browser hang). The fix stores the browser (typePool.browser), and
   // shutdown closes typePool.browser — this asserts both the store (a second
   // acquire reuses one connectOverCDP) and the close.
-  it('hang regression: pool shutdown closes the stored CDP browser', async () => {
-    process.env.WIGOLO_KITESURF_CDP_URL = 'ws://127.0.0.1:9223/devtools/browser/hang-uuid';
+  it('hang regression (blood-browser): pool shutdown closes the stored CDP browser', async () => {
+    process.env.WIGOLO_BLOOD_BROWSER_CDP_URL = 'ws://127.0.0.1:9223/devtools/browser/hang-uuid';
     resetConfig();
-    const pool = new BrowserPool({ browserType: 'kitesurf' });
+    const pool = new BrowserPool({ browserType: 'blood-browser' });
     await pool.acquire();
     await pool.acquire();
     expect(state.connectCalls).toHaveLength(1);
@@ -246,5 +249,87 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
     expect(cdpBrowser.close).not.toHaveBeenCalled();
     await pool.shutdown();
     expect(cdpBrowser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalid scheme names WIGOLO_KITESURF_CDP_URL when passed explicitly and makes no fetch', async () => {
+    fetchMock.mockRejectedValue(new Error('fetch must not be called'));
+    await expect(
+      resolveCdpEndpoint('ftp://127.0.0.1:8787/devtools/browser/x', 'WIGOLO_KITESURF_CDP_URL'),
+    ).rejects.toThrow(
+      'WIGOLO_KITESURF_CDP_URL must be a ws://, wss://, http:// or https:// URL',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('hang regression (kitesurf): pool shutdown closes the stored CDP browser', async () => {
+    process.env.WIGOLO_KITESURF_CDP_URL = 'ws://127.0.0.1:8787/devtools/browser/ks-uuid';
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'kitesurf' });
+    await pool.acquire();
+    await pool.acquire();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.connectCalls).toHaveLength(1);
+    expect(state.connectCalls[0].endpoint).toBe('ws://127.0.0.1:8787/devtools/browser/ks-uuid');
+    const cdpBrowser = state.cdpBrowsers[0];
+    expect(cdpBrowser.close).not.toHaveBeenCalled();
+    await pool.shutdown();
+    expect(cdpBrowser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('kitesurf default endpoint: no env reaches connectOverCDP as the ws default', async () => {
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'kitesurf' });
+    await pool.acquire();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.connectCalls).toHaveLength(1);
+    expect(state.connectCalls[0].endpoint).toBe('ws://127.0.0.1:8787/devtools/browser');
+    await pool.shutdown();
+    expect(state.cdpBrowsers[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it('kitesurf http origin via the pool: discovery fetch, discovered ws reaches connectOverCDP', async () => {
+    fetchMock.mockResolvedValue(discoveryOk('ws://127.0.0.1:8788/devtools/browser/ks-discovered'));
+    process.env.WIGOLO_KITESURF_CDP_URL = 'http://127.0.0.1:8788';
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'kitesurf' });
+    await pool.acquire();
+    expect(fetchedUrl()).toBe('http://127.0.0.1:8788/json/version');
+    expect(state.connectCalls).toHaveLength(1);
+    expect(state.connectCalls[0].endpoint).toBe('ws://127.0.0.1:8788/devtools/browser/ks-discovered');
+    await pool.shutdown();
+    expect(state.cdpBrowsers[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it('blood-browser and kitesurf endpoints are independent', async () => {
+    process.env.WIGOLO_BLOOD_BROWSER_CDP_URL = 'ws://127.0.0.1:9223/devtools/browser/blood-browser-uuid';
+    process.env.WIGOLO_KITESURF_CDP_URL = 'ws://127.0.0.1:8787/devtools/browser/ks-uuid';
+    resetConfig();
+    const bloodBrowserPool = new BrowserPool({ browserType: 'blood-browser' });
+    await bloodBrowserPool.acquire();
+    const kitesurfPool = new BrowserPool({ browserType: 'kitesurf' });
+    await kitesurfPool.acquire();
+    expect(state.connectCalls.map((call) => call.endpoint)).toEqual([
+      'ws://127.0.0.1:9223/devtools/browser/blood-browser-uuid',
+      'ws://127.0.0.1:8787/devtools/browser/ks-uuid',
+    ]);
+    await bloodBrowserPool.shutdown();
+    await kitesurfPool.shutdown();
+    expect(state.cdpBrowsers[0].close).toHaveBeenCalledTimes(1);
+    expect(state.cdpBrowsers[1].close).toHaveBeenCalledTimes(1);
+  });
+
+  it('kitesurf connect failure falls back to Chromium launch instead of throwing', async () => {
+    process.env.WIGOLO_KITESURF_CDP_URL = 'ws://127.0.0.1:8787/devtools/browser/ks-uuid';
+    resetConfig();
+    const connectOverCDP = vi.mocked(chromium.connectOverCDP);
+    connectOverCDP.mockClear();
+    connectOverCDP.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:8787'));
+    const pool = new BrowserPool({ browserType: 'kitesurf' });
+    const ctx = await pool.acquire();
+    expect(ctx).toBeDefined();
+    expect(connectOverCDP.mock.calls).toHaveLength(1);
+    expect(connectOverCDP.mock.calls[0]?.[0]).toBe('ws://127.0.0.1:8787/devtools/browser/ks-uuid');
+    expect(state.launchCalls).toBe(1);
+    await pool.shutdown();
   });
 });

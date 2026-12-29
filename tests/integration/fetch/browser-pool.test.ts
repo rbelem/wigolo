@@ -107,8 +107,8 @@ describe('BrowserPool', () => {
       vi.useRealTimers();
       expect(resolved).not.toHaveBeenCalled();
       // The third request must already be queued before we free a slot.
-      // The fork defaults to Kitesurf, so peek the pool that was actually
-      // created rather than assuming the chromium key.
+      // The default CDP engine (Blood) is not chromium, so peek the pool
+      // that was actually created rather than assuming the chromium key.
       expect((pool['pools'].get('chromium') ?? [...pool['pools'].values()][0])!.waitQueue).toHaveLength(1);
       pool.release(ctx1);
       const ctx3 = await pending;
@@ -191,8 +191,8 @@ describe('BrowserPool', () => {
 
     it('sends the storage state cookies, and only on that fetch (#526)', async () => {
       process.env.MAX_BROWSERS = '3';
-      // The fork defaults to Kitesurf, whose CDP engine owns its own cookie
-      // store; this test pins the local engine that accepts a storage state.
+      // The default CDP engine (Blood) owns its own cookie store; this test
+      // pins the local engine that accepts a storage state.
       process.env.WIGOLO_BROWSER_TYPES = 'chromium';
       resetConfig();
 
@@ -230,8 +230,8 @@ describe('BrowserPool', () => {
     beforeEach(requireBrowser);
     it('closes all contexts and the browser', async () => {
       process.env.MAX_BROWSERS = '3';
-      // Pin chromium like the storage-state test above: the fork defaults to
-      // Kitesurf, whose CDP contexts do not emit the close events this
+      // Pin chromium like the storage-state test above: the default CDP
+      // engine (Blood) contexts do not emit the close events this
       // chromium-pool shutdown test waits on.
       process.env.WIGOLO_BROWSER_TYPES = 'chromium';
       resetConfig();

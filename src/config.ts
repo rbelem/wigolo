@@ -411,11 +411,22 @@ export interface Config {
    */
   scrapingBrowserWss: string | null;
   /**
-   * CDP endpoint for the `kitesurf` browser type (cloudflare/kitesurf engine).
-   * Defaults to a local engine at ws://127.0.0.1:8787/devtools/browser when the
+   * CDP endpoint for the `blood-browser` browser type (Blood Browser
+   * engine). Defaults to a local engine at http://127.0.0.1:9222 when the
    * type is configured but no endpoint is set. Credential-gated and
-   * keychain-backed (denylisted so inline credentials never persist cleartext).
-   * WIGOLO_KITESURF_CDP_URL.
+   * keychain-backed (denylisted so inline credentials never persist
+   * cleartext). WIGOLO_BLOOD_BROWSER_CDP_URL / persisted
+   * `bloodBrowserCdpUrl`. The deprecated WIGOLO_BLOOD_CDP_URL env var and
+   * the `bloodCdpUrl` settings key remain honored as fallbacks (see
+   * `resolveBloodBrowserCdpUrl`).
+   */
+  bloodBrowserCdpUrl: string | null;
+  /**
+   * CDP endpoint for the `kitesurf` browser type (kitesurf engine).
+   * Defaults to ws://127.0.0.1:8787/devtools/browser when the type is
+   * selected but no endpoint is set. Credential-gated and keychain-backed
+   * (denylisted so inline credentials never persist cleartext), like
+   * `bloodBrowserCdpUrl`. WIGOLO_KITESURF_CDP_URL.
    */
   kitesurfCdpUrl: string | null;
   /**
@@ -779,6 +790,33 @@ export function _resetLegacySecretWarningsForTests(): void {
 }
 
 /**
+ * Resolve the Blood Browser CDP endpoint. Precedence:
+ * WIGOLO_BLOOD_BROWSER_CDP_URL env > persisted `bloodBrowserCdpUrl` >
+ * WIGOLO_BLOOD_CDP_URL env > persisted `bloodCdpUrl`. The legacy sources
+ * are deprecated aliases: when one is the effective source, warn once per
+ * process (deduped via `reportedLegacySecrets`, so the test reset above
+ * also clears it) naming the canonical rename.
+ */
+function resolveBloodBrowserCdpUrl(settings: Record<string, unknown>): string | null {
+  const primary = envStr('WIGOLO_BLOOD_BROWSER_CDP_URL', null, settings, 'bloodBrowserCdpUrl');
+  if (primary !== null) return resolveCredentialUrl(primary, 'bloodBrowserCdpUrl');
+  // The alias lookup passes empty settings so the legacy env var cannot
+  // outrank the persisted `bloodBrowserCdpUrl` already checked above; the
+  // chained call then falls back to the legacy persisted key.
+  const legacy =
+    envStr('WIGOLO_BLOOD_BROWSER_CDP_URL', null, {}, 'bloodBrowserCdpUrl', ['WIGOLO_BLOOD_CDP_URL']) ??
+    envStr('WIGOLO_BLOOD_CDP_URL', null, settings, 'bloodCdpUrl');
+  if (legacy !== null && !reportedLegacySecrets.has('bloodBrowserCdpUrl')) {
+    reportedLegacySecrets.add('bloodBrowserCdpUrl');
+    process.stderr.write(
+      '[wigolo] WIGOLO_BLOOD_CDP_URL / bloodCdpUrl is deprecated and treated as bloodBrowserCdpUrl; ' +
+        'rename to WIGOLO_BLOOD_BROWSER_CDP_URL / bloodBrowserCdpUrl.\n',
+    );
+  }
+  return resolveCredentialUrl(legacy, 'bloodBrowserCdpUrl');
+}
+
+/**
  * Resolve a credential env-or-keychain only, warning ONCE when config.json
  * still holds a cleartext value for it.
  *
@@ -1078,6 +1116,7 @@ export function getConfig(): Config {
       envStr('WIGOLO_SCRAPING_BROWSER_WSS', null, settings, 'scrapingBrowserWss'),
       'scrapingBrowserWss',
     ),
+    bloodBrowserCdpUrl: resolveBloodBrowserCdpUrl(settings),
     kitesurfCdpUrl: resolveCredentialUrl(
       envStr('WIGOLO_KITESURF_CDP_URL', null, settings, 'kitesurfCdpUrl'),
       'kitesurfCdpUrl',

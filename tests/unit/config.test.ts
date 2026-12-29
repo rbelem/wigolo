@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getConfig, resetConfig } from '../../src/config.js';
@@ -104,6 +104,67 @@ describe('config', () => {
       process.env.WIGOLO_PROXY_BYPASS_ON_CHALLENGE = 'true';
       resetConfig();
       expect(getConfig().proxyBypassOnChallenge).toBe(true);
+    });
+  });
+
+  describe('bloodwrightSpawn configuration', () => {
+    // Default OFF: spawn changes process ownership (wigolo spawns and reaps
+    // its own blood-browser), so it must stay explicit opt-in. Mirrors
+    // fetchAllowPrivate: envBool(..., false, settings, 'bloodwrightSpawn').
+    const writePersistedSettings = (settings: Record<string, unknown>) => {
+      writeFileSync(
+        process.env.WIGOLO_CONFIG_PATH as string,
+        JSON.stringify({ version: 1, settings }),
+        'utf-8',
+      );
+      resetConfig();
+    };
+
+    it('defaults to false when unset', () => {
+      delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+      resetConfig();
+      expect(getConfig().bloodwrightSpawn).toBe(false);
+    });
+
+    it('reads WIGOLO_BLOODWRIGHT_SPAWN=true to opt in', () => {
+      process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
+      resetConfig();
+      expect(getConfig().bloodwrightSpawn).toBe(true);
+    });
+
+    it('reads WIGOLO_BLOODWRIGHT_SPAWN=false as off', () => {
+      process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'false';
+      resetConfig();
+      expect(getConfig().bloodwrightSpawn).toBe(false);
+    });
+
+    it('reads WIGOLO_BLOODWRIGHT_SPAWN=0 as off', () => {
+      process.env.WIGOLO_BLOODWRIGHT_SPAWN = '0';
+      resetConfig();
+      expect(getConfig().bloodwrightSpawn).toBe(false);
+    });
+
+    it('reads persisted settings.bloodwrightSpawn=true', () => {
+      delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+      writePersistedSettings({ bloodwrightSpawn: true });
+      expect(getConfig().bloodwrightSpawn).toBe(true);
+    });
+
+    it('env false beats persisted true (envBool precedence)', () => {
+      writePersistedSettings({ bloodwrightSpawn: true });
+      process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'false';
+      resetConfig();
+      expect(getConfig().bloodwrightSpawn).toBe(false);
+    });
+
+    it('bloodBrowserPath defaults to null and reads WIGOLO_BLOOD_BROWSER_PATH', () => {
+      delete process.env.WIGOLO_BLOOD_BROWSER_PATH;
+      resetConfig();
+      expect(getConfig().bloodBrowserPath).toBeNull();
+
+      process.env.WIGOLO_BLOOD_BROWSER_PATH = '/opt/blood-browser/bin/blood-browser';
+      resetConfig();
+      expect(getConfig().bloodBrowserPath).toBe('/opt/blood-browser/bin/blood-browser');
     });
   });
 

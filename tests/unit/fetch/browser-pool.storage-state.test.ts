@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { resetConfig } from '../../../src/config.js';
 
 // #526: an auth storage-state path reached fetchWithBrowser but no browser
@@ -32,6 +35,17 @@ const state: State = {
   newPageFails: false,
   gotoGate: null,
 };
+
+// Bloodwright spawn mock state: pool-level spawn calls + opts the fake BW
+// launcher received. The mock below wraps the real launchBloodwrightBlood;
+// behavior is driven via _setBloodwrightLauncherForTests.
+const bwState = { calls: 0, launchOpts: [] as Array<Record<string, unknown>> };
+
+// A real (empty) file so resolveBloodExecutablePath's stat check passes when
+// WIGOLO_BLOOD_BROWSER_PATH points at it.
+const bloodBinDir = mkdtempSync(join(tmpdir(), 'wigolo-bw-storage-'));
+const bloodBinPath = join(bloodBinDir, 'blood-browser');
+writeFileSync(bloodBinPath, '');
 
 function makePage() {
   return {
@@ -99,7 +113,28 @@ vi.mock('playwright', () => {
   return { chromium: stub, firefox: stub, webkit: stub };
 });
 
+function fakeBloodwrightLauncher(returnBrowser: ReturnType<typeof makeBrowser>) {
+  return {
+    launch: vi.fn().mockImplementation((opts: Record<string, unknown>) => {
+      bwState.launchOpts.push(opts);
+      return Promise.resolve(returnBrowser);
+    }),
+  } as unknown as import('../../../src/fetch/bloodwright-launch.js').BloodwrightChromiumLike;
+}
+
+vi.mock('../../../src/fetch/bloodwright-launch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/fetch/bloodwright-launch.js')>();
+  return {
+    ...actual,
+    launchBloodwrightBlood: vi.fn(async () => {
+      bwState.calls += 1;
+      return actual.launchBloodwrightBlood();
+    }),
+  };
+});
+
 import { MultiBrowserPool } from '../../../src/fetch/browser-pool.js';
+import { _setBloodwrightLauncherForTests } from '../../../src/fetch/bloodwright-launch.js';
 
 const STATE_PATH = '/tmp/wigolo-auth-state.json';
 
@@ -116,9 +151,19 @@ describe('browser-pool applies the auth storage state (#526)', () => {
     state.headersFail = false;
     state.newPageFails = false;
     state.gotoGate = null;
+    bwState.calls = 0;
+    bwState.launchOpts = [];
+    _setBloodwrightLauncherForTests(undefined);
+    delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+    delete process.env.WIGOLO_BLOOD_BROWSER_PATH;
+    delete process.env.WIGOLO_BLOOD_BROWSER_CDP_URL;
   });
   afterEach(() => {
     delete process.env.MAX_BROWSERS;
+    delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+    delete process.env.WIGOLO_BLOOD_BROWSER_PATH;
+    delete process.env.WIGOLO_BLOOD_BROWSER_CDP_URL;
+    _setBloodwrightLauncherForTests(undefined);
     resetConfig();
   });
 
@@ -305,5 +350,32 @@ describe('browser-pool applies the auth storage state (#526)', () => {
 
     expect(state.browsersClosed).toBe(1);
     await pool.shutdown();
+  });
+
+  it('blood-browser spawn branch: storage state is not seeded into the pooled context', async () => {
+    const spawned = makeBrowser();
+    _setBloodwrightLauncherForTests(fakeBloodwrightLauncher(spawned));
+    process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
+    process.env.WIGOLO_BLOOD_BROWSER_PATH = bloodBinPath;
+    delete process.env.WIGOLO_BLOOD_BROWSER_CDP_URL;
+    resetConfig();
+    const pool = new MultiBrowserPool({ browserTypes: ['blood-browser'] });
+    const result = await pool.fetchWithBrowser('https://example.com', {
+      browserType: 'blood-browser',
+      storageStatePath: STATE_PATH,
+    });
+
+    expect(result.method).toBe('browser');
+    expect(bwState.calls).toBe(1);
+    expect(bwState.launchOpts[0]).toMatchObject({ engine: 'blood', timeout: 30000 });
+    // Site-2 warning branch preserved: pooled context, no storageState key.
+    expect(state.newContextOptions).toEqual([{ acceptDownloads: true }]);
+    expect(state.newContextOptions[0]).not.toHaveProperty('storageState');
+    // Pooled path: context released back, browser stays up (not closed as a
+    // dedicated auth browser/context).
+    expect(state.contextsClosed).toBe(0);
+    expect(state.browsersClosed).toBe(0);
+    await pool.shutdown();
+    expect(state.browsersClosed).toBe(1);
   });
 });

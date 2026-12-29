@@ -26,6 +26,7 @@ import { connectScrapingBrowser } from './scraping-browser.js';
 import { cdpDirectFetch } from './cdp-direct.js';
 import { browserInstalledOnDisk } from './browser-acquire.js';
 import { getBrowserEngine } from './browser-engine.js';
+import { launchBloodwrightBlood } from './bloodwright-launch.js';
 import { resolveStealthUA, stealthLaunchArgs, stealthContextOptions, parseChromeMajor, resolveStealthLauncher, recordLaunchedChromeMajor, STEALTH_INIT_SCRIPT } from './stealth.js';
 import { humanizePage } from './behavior.js';
 import { recordDomainClearance, clearDomainClearance } from '../cache/store.js';
@@ -346,6 +347,7 @@ async function connectKitesurf(): Promise<Browser> {
 
 interface TypePool {
   browser: Browser | null;
+  spawnedByBloodwright: boolean;
   // The browser start in progress, shared by every caller that arrives while
   // it runs so overlapping starts launch one browser, not one each.
   launching: Promise<Browser> | null;
@@ -406,6 +408,7 @@ export class MultiBrowserPool {
     if (this.pools.has(type)) return;
     this.pools.set(type, {
       browser: null,
+      spawnedByBloodwright: false,
       launching: null,
       pool: [],
       activeCount: 0,
@@ -475,10 +478,33 @@ export class MultiBrowserPool {
 
   private async launchCdpEngine(type: 'blood-browser' | 'kitesurf'): Promise<Browser> {
     // CDP attach, not a local launch: bypass launcher + installed-browser
-    // resolution + proxy env entirely. Idle eviction just disconnects.
+    // resolution + proxy env entirely. Stock attach close disconnects only;
+    // a Bloodwright-spawned browser's close() reaps the spawned child.
+    if (
+      type === 'blood-browser' &&
+      getConfig().bloodwrightSpawn &&
+      getConfig().bloodBrowserCdpUrl == null
+    ) {
+      const spawned = await launchBloodwrightBlood();
+      if (spawned) {
+        const typePool = this.pools.get(type);
+        if (typePool) {
+          typePool.browser = spawned;
+          typePool.spawnedByBloodwright = true;
+        }
+        if (typePool && typePool.activeCount === 0 && typePool.pool.length === 0) {
+          this.browserEvictors.get(type)?.touch();
+        }
+        return spawned;
+      }
+      log.warn('bloodwright spawn unavailable, attaching to the configured CDP engine instead', { type });
+    }
     const browser = type === 'blood-browser' ? await connectBloodBrowser() : await connectKitesurf();
     const typePool = this.pools.get(type);
-    if (typePool) typePool.browser = browser;
+    if (typePool) {
+      typePool.browser = browser;
+      typePool.spawnedByBloodwright = false;
+    }
     if (typePool && typePool.activeCount === 0 && typePool.pool.length === 0) {
       this.browserEvictors.get(type)?.touch();
     }
@@ -500,6 +526,7 @@ export class MultiBrowserPool {
         return await cdpPool.launching;
       } catch (err) {
         cdpPool.browser = null;
+        cdpPool.spawnedByBloodwright = false;
         log.warn(
           `${type === 'blood-browser' ? 'Blood Browser' : 'Kitesurf'} CDP engine unavailable, falling back to Chromium`,
           { error: err instanceof Error ? err.message : String(err) },
@@ -569,6 +596,7 @@ export class MultiBrowserPool {
     // relaunches a fresh browser instead of adopting a dying handle.
     const browser = typePool.browser;
     typePool.browser = null;
+    typePool.spawnedByBloodwright = false;
     try {
       await browser.close();
       log.info('browser process closed after idle', { type });
@@ -1411,6 +1439,9 @@ export class MultiBrowserPool {
               options.timeoutMs !== undefined
                 ? Math.max(0, options.timeoutMs - (Date.now() - fetchStartMs))
                 : config.challengeCompletionTimeoutMs;
+            const bloodwrightSpawned =
+              resolvedType === 'blood-browser' &&
+              this.pools.get(resolvedType)?.spawnedByBloodwright === true;
             const ladder = await this.runChallengeSolveLadder({
               page,
               url,
@@ -1419,6 +1450,7 @@ export class MultiBrowserPool {
               isStillChallenge: stillChallenge,
               remainingMs: ladderRemainingMs,
               signal: options.signal,
+              bloodwrightSpawned,
             });
             if (ladder.solved) {
               ladderSolveMethod = ladder.solveMethod;
@@ -1685,8 +1717,9 @@ export class MultiBrowserPool {
     isStillChallenge: (html: string) => boolean;
     remainingMs: () => number;
     signal?: AbortSignal;
+    bloodwrightSpawned?: boolean;
   }): Promise<SolveLadderResult> {
-    const { page, url, config, challengeClass, isStillChallenge, remainingMs, signal } = args;
+    const { page, url, config, challengeClass, isStillChallenge, remainingMs, signal, bloodwrightSpawned } = args;
     const readContent = (p: unknown) =>
       readContentWithRetry(p as import('playwright').Page, url).catch(() => '');
     const readCookies = (p: unknown): Promise<ClearanceCookie[]> => {
@@ -1700,13 +1733,25 @@ export class MultiBrowserPool {
       // A lazily-created extra CDP client (never the driver connection) drives
       // trusted Input.dispatchMouseEvent — isTrusted-true events a WAF cannot
       // tell from a real hand. Guard for page stubs without a context/CDP.
-      const cdp = await this.newCdpSession(page).catch(() => null);
+      const cdp = bloodwrightSpawned ? null : await this.newCdpSession(page).catch(() => null);
       const locateWidget = () => this.locateChallengeWidget(page).catch(() => null);
       const dispatchTrustedMove = async (x: number, y: number) => {
+        if (bloodwrightSpawned) {
+          if (typeof page.mouse === 'undefined') return;
+          await page.mouse.move(x, y).catch(() => {});
+          return;
+        }
         if (!cdp) return;
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }).catch(() => {});
       };
       const dispatchTrustedClick = async (x: number, y: number) => {
+        if (bloodwrightSpawned) {
+          if (typeof page.mouse === 'undefined') return;
+          await page.mouse.move(x, y).catch(() => {});
+          await page.mouse.down().catch(() => {});
+          await page.mouse.up().catch(() => {});
+          return;
+        }
         if (!cdp) return;
         await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }).catch(() => {});
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }).catch(() => {});
@@ -1769,7 +1814,7 @@ export class MultiBrowserPool {
         info: { url, challengeClass },
         // A visible surface exists only on the headful browser path; headless
         // hard-no-ops in the human module.
-        hasVisibleSurface: config.browserHeadful,
+        hasVisibleSurface: bloodwrightSpawned ? false : config.browserHeadful,
         consent: config.humanSolveConsent,
         onNeedHuman: async () => {
           await this.bringToFront(page).catch(() => {});
@@ -1996,6 +2041,7 @@ export class MultiBrowserPool {
       if (typePool.browser) {
         await typePool.browser.close().catch(() => {});
         typePool.browser = null;
+        typePool.spawnedByBloodwright = false;
       }
 
       typePool.activeCount = 0;

@@ -21,6 +21,8 @@ const INDIRECT: Record<string, string> = {
   'chrome-remote-interface': 'loaded by name via CRI_MODULE_ID',
   // Same pattern in src/fetch/stealth.ts (PATCHRIGHT_MODULE_ID).
   patchright: 'loaded by name via PATCHRIGHT_MODULE_ID',
+  // Same pattern in src/fetch/bloodwright-launch.ts (BLOODWRIGHT_MODULE_ID).
+  'bloodwright-core': 'loaded by name via BLOODWRIGHT_MODULE_ID',
   // Native tokenizer binary that fastembed's tokenizer package requires on
   // Linux arm64, where npm does not install it on its own.
   '@anush008/tokenizers-linux-arm64-gnu': 'platform binary loaded by fastembed',
@@ -91,5 +93,6 @@ describe('package.json: every runtime dependency is used by src/', () => {
     const all = sources.join('\n');
     expect(all).toMatch(/CRI_MODULE_ID: string = 'chrome-remote-interface'/);
     expect(all).toMatch(/PATCHRIGHT_MODULE_ID: string = 'patchright'/);
+    expect(all).toMatch(/BLOODWRIGHT_MODULE_ID: string = 'bloodwright-core'/);
   });
 });

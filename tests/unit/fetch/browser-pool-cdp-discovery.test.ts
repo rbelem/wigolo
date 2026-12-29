@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { resetConfig } from '../../../src/config.js';
 
 // Shared mock state (following browser-pool.cdp-direct.test.ts): how the CDP
@@ -15,6 +18,19 @@ const state: State = {
   connectCalls: [],
   cdpBrowsers: [],
 };
+
+// Bloodwright spawn mock state: how often the pool asked the launch module to
+// spawn, and the exact opts the fake Bloodwright launcher received. The mock
+// below wraps the real launchBloodwrightBlood (counting pool-level calls);
+// behavior is driven through the module's _setBloodwrightLauncherForTests
+// override so the real {engine, executablePath, timeout} opts are recorded.
+const bwState = { calls: 0, launchOpts: [] as Array<Record<string, unknown>> };
+
+// A real (empty) file so resolveBloodExecutablePath's stat check passes when
+// WIGOLO_BLOOD_BROWSER_PATH points at it.
+const bloodBinDir = mkdtempSync(join(tmpdir(), 'wigolo-bw-discovery-'));
+const bloodBinPath = join(bloodBinDir, 'blood-browser');
+writeFileSync(bloodBinPath, '');
 
 function makePage() {
   return {
@@ -56,6 +72,15 @@ function makeBrowser() {
   };
 }
 
+function fakeBloodwrightLauncher(returnBrowser: ReturnType<typeof makeBrowser>) {
+  return {
+    launch: vi.fn().mockImplementation((opts: Record<string, unknown>) => {
+      bwState.launchOpts.push(opts);
+      return Promise.resolve(returnBrowser);
+    }),
+  } as unknown as import('../../../src/fetch/bloodwright-launch.js').BloodwrightChromiumLike;
+}
+
 vi.mock('playwright', () => {
   const engine = (name: string) => ({
     launch: vi.fn().mockImplementation((opts: Record<string, unknown> = {}) => {
@@ -92,13 +117,28 @@ vi.mock('../../../src/fetch/browser-engine.js', () => ({
   }),
 }));
 
+vi.mock('../../../src/fetch/bloodwright-launch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/fetch/bloodwright-launch.js')>();
+  return {
+    ...actual,
+    launchBloodwrightBlood: vi.fn(async () => {
+      bwState.calls += 1;
+      return actual.launchBloodwrightBlood();
+    }),
+  };
+});
+
 import { BrowserPool, resolveCdpEndpoint } from '../../../src/fetch/browser-pool.js';
+import { _setBloodwrightLauncherForTests } from '../../../src/fetch/bloodwright-launch.js';
 import { chromium } from 'playwright';
 
 function resetState() {
   state.launchCalls = 0;
   state.connectCalls = [];
   state.cdpBrowsers = [];
+  bwState.calls = 0;
+  bwState.launchOpts = [];
+  _setBloodwrightLauncherForTests(undefined);
 }
 
 function discoveryOk(webSocketDebuggerUrl: string) {
@@ -122,6 +162,8 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
     delete process.env.WIGOLO_KITESURF_CDP_URL;
     delete process.env.WIGOLO_BROWSER_TYPES;
     delete process.env.WIGOLO_CDP_DIRECT;
+    delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+    delete process.env.WIGOLO_BLOOD_BROWSER_PATH;
     resetConfig();
     resetState();
     fetchMock.mockReset();
@@ -329,6 +371,87 @@ describe('resolveCdpEndpoint: CDP discovery', () => {
     expect(ctx).toBeDefined();
     expect(connectOverCDP.mock.calls).toHaveLength(1);
     expect(connectOverCDP.mock.calls[0]?.[0]).toBe('ws://127.0.0.1:8787/devtools/browser/ks-uuid');
+    expect(state.launchCalls).toBe(1);
+    await pool.shutdown();
+  });
+
+  it('bloodwright spawn (flag on, no endpoint): BW launches once across acquires with explicit blood opts, shutdown closes the spawn', async () => {
+    const spawned = makeBrowser();
+    const launcher = fakeBloodwrightLauncher(spawned);
+    _setBloodwrightLauncherForTests(launcher);
+    process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
+    process.env.WIGOLO_BLOOD_BROWSER_PATH = bloodBinPath;
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'blood-browser' });
+    const ctx1 = await pool.acquire();
+    const ctx2 = await pool.acquire();
+    expect(ctx1).toBeDefined();
+    expect(ctx2).toBeDefined();
+    // One spawn shared by both acquires (memoized launching + cached browser).
+    expect(bwState.calls).toBe(1);
+    expect(launcher.launch).toHaveBeenCalledTimes(1);
+    expect(bwState.launchOpts).toHaveLength(1);
+    const opts = bwState.launchOpts[0];
+    expect(opts.engine).toBe('blood');
+    expect(opts.timeout).toBe(30000);
+    expect(typeof opts.executablePath).toBe('string');
+    expect((opts.executablePath as string).length).toBeGreaterThan(0);
+    expect(opts.executablePath).toBe(bloodBinPath);
+    expect(Object.keys(opts).sort()).toEqual(['engine', 'executablePath', 'timeout']);
+    expect(state.connectCalls).toHaveLength(0);
+    await pool.shutdown();
+    expect(spawned.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('bloodwright spawn endpoint-wins: flag on + explicit blood endpoint attaches stock, BW never called', async () => {
+    const spawned = makeBrowser();
+    const launcher = fakeBloodwrightLauncher(spawned);
+    _setBloodwrightLauncherForTests(launcher);
+    process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
+    process.env.WIGOLO_BLOOD_BROWSER_PATH = bloodBinPath;
+    process.env.WIGOLO_BLOOD_BROWSER_CDP_URL = 'ws://127.0.0.1:9223/devtools/browser/blood-browser-uuid';
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'blood-browser' });
+    await pool.acquire();
+    expect(bwState.calls).toBe(0);
+    expect(launcher.launch).not.toHaveBeenCalled();
+    expect(state.connectCalls).toHaveLength(1);
+    expect(state.connectCalls[0].endpoint).toBe('ws://127.0.0.1:9223/devtools/browser/blood-browser-uuid');
+    await pool.shutdown();
+    expect(state.cdpBrowsers[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it('bloodwright spawn unavailable (null launcher): falls through to stock attach', async () => {
+    fetchMock.mockResolvedValue(discoveryOk('ws://127.0.0.1:9222/devtools/browser/default-uuid'));
+    _setBloodwrightLauncherForTests(null);
+    process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
+    process.env.WIGOLO_BLOOD_BROWSER_PATH = bloodBinPath;
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'blood-browser' });
+    const ctx = await pool.acquire();
+    expect(ctx).toBeDefined();
+    expect(bwState.calls).toBe(1);
+    expect(fetchedUrl()).toBe('http://127.0.0.1:9222/json/version');
+    expect(state.connectCalls).toHaveLength(1);
+    expect(state.connectCalls[0].endpoint).toBe('ws://127.0.0.1:9222/devtools/browser/default-uuid');
+    await pool.shutdown();
+    expect(state.cdpBrowsers[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it('bloodwright spawn launch rejects: falls back to Chromium launch instead of throwing', async () => {
+    const failingLauncher = {
+      launch: vi.fn().mockRejectedValue(new Error('blood spawn failed')),
+    } as unknown as import('../../../src/fetch/bloodwright-launch.js').BloodwrightChromiumLike;
+    _setBloodwrightLauncherForTests(failingLauncher);
+    process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
+    process.env.WIGOLO_BLOOD_BROWSER_PATH = bloodBinPath;
+    resetConfig();
+    const pool = new BrowserPool({ browserType: 'blood-browser' });
+    const ctx = await pool.acquire();
+    expect(ctx).toBeDefined();
+    expect(bwState.calls).toBe(1);
+    expect(failingLauncher.launch).toHaveBeenCalledTimes(1);
+    expect(state.connectCalls).toHaveLength(0);
     expect(state.launchCalls).toBe(1);
     await pool.shutdown();
   });

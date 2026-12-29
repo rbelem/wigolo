@@ -422,6 +422,24 @@ export interface Config {
    */
   bloodBrowserCdpUrl: string | null;
   /**
+   * Opt-in Bloodwright spawn for the `blood-browser` type only. Default
+   * false. When true (and no `bloodBrowserCdpUrl` endpoint is set),
+   * wigolo spawns its own blood-browser on an ephemeral port and owns
+   * (and reaps) that process. When false, the supervised CDP attach
+   * path is untouched. Never applies to `kitesurf` or other types.
+   * Deliberately NOT in HARDCORE_KNOBS: spawn changes process ownership
+   * and must stay explicit opt-in. WIGOLO_BLOODWRIGHT_SPAWN / persisted
+   * `bloodwrightSpawn`.
+   */
+  bloodwrightSpawn: boolean;
+  /**
+   * Explicit blood-browser binary path for the Bloodwright spawn branch
+   * (`bloodwrightSpawn`). `null` (default) leaves resolution to PATH
+   * lookup at spawn time. WIGOLO_BLOOD_BROWSER_PATH / persisted
+   * `bloodBrowserPath`. NOT in HARDCORE_KNOBS (see `bloodwrightSpawn`).
+   */
+  bloodBrowserPath: string | null;
+  /**
    * CDP endpoint for the `kitesurf` browser type (kitesurf engine).
    * Defaults to ws://127.0.0.1:8787/devtools/browser when the type is
    * selected but no endpoint is set. Credential-gated and keychain-backed
@@ -1117,6 +1135,8 @@ export function getConfig(): Config {
       'scrapingBrowserWss',
     ),
     bloodBrowserCdpUrl: resolveBloodBrowserCdpUrl(settings),
+    bloodwrightSpawn: envBool('WIGOLO_BLOODWRIGHT_SPAWN', false, settings, 'bloodwrightSpawn'),
+    bloodBrowserPath: envStr('WIGOLO_BLOOD_BROWSER_PATH', null, settings, 'bloodBrowserPath'),
     kitesurfCdpUrl: resolveCredentialUrl(
       envStr('WIGOLO_KITESURF_CDP_URL', null, settings, 'kitesurfCdpUrl'),
       'kitesurfCdpUrl',

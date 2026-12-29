@@ -21,6 +21,10 @@ const state: SbState = {
   scrapingReturnsNull: false,
 };
 
+// Bloodwright spawn must never be consulted on the hosted/pinned chromium
+// paths (the flag gates the blood-browser pool only).
+const bwState = { calls: 0 };
+
 function makePage() {
   return {
     goto: vi.fn().mockResolvedValue({
@@ -82,6 +86,13 @@ vi.mock('../../../src/fetch/scraping-browser.js', () => ({
   }),
 }));
 
+vi.mock('../../../src/fetch/bloodwright-launch.js', () => ({
+  launchBloodwrightBlood: vi.fn(async () => {
+    bwState.calls += 1;
+    return null;
+  }),
+}));
+
 import { MultiBrowserPool } from '../../../src/fetch/browser-pool.js';
 
 function resetState() {
@@ -89,16 +100,21 @@ function resetState() {
   state.connectOverCdpCalls = [];
   state.scrapingConnectCalls = [];
   state.scrapingReturnsNull = false;
+  bwState.calls = 0;
 }
 
 describe('hosted scraping-browser wiring (opt-in, OFF by default)', () => {
   beforeEach(() => {
     resetState();
     delete process.env.WIGOLO_SCRAPING_BROWSER_WSS;
+    delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+    delete process.env.WIGOLO_BLOOD_BROWSER_PATH;
     resetConfig();
   });
   afterEach(() => {
     delete process.env.WIGOLO_SCRAPING_BROWSER_WSS;
+    delete process.env.WIGOLO_BLOODWRIGHT_SPAWN;
+    delete process.env.WIGOLO_BLOOD_BROWSER_PATH;
     resetConfig();
   });
 
@@ -118,6 +134,8 @@ describe('hosted scraping-browser wiring (opt-in, OFF by default)', () => {
 
   it('when scrapingBrowserWss is set, the fetch routes the wss through the connector (no local launch)', async () => {
     process.env.WIGOLO_SCRAPING_BROWSER_WSS = 'wss://user:pass@hosted.example/cdp';
+    // Flag on must not leak the spawn branch into the hosted chromium path.
+    process.env.WIGOLO_BLOODWRIGHT_SPAWN = 'true';
     resetConfig();
     const pool = new MultiBrowserPool();
 
@@ -129,6 +147,7 @@ describe('hosted scraping-browser wiring (opt-in, OFF by default)', () => {
     expect(state.scrapingConnectCalls[0].wss).toBe('wss://user:pass@hosted.example/cdp');
     // ...and no local browser was launched (the hosted browser drove the fetch).
     expect(state.launchCalls).toBe(0);
+    expect(bwState.calls).toBe(0);
 
     await pool.shutdown();
   });

@@ -1,0 +1,87 @@
+{
+  description = "Bun 1.5.0 for wigolo (official x64 baseline release build; nixpkgs caps at 1.4.x)";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  };
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      systems = [ "x86_64-linux" ];
+      forAllSystems = nixpkgs.lib.genAttrs systems;
+
+      version = "1.5.0";
+
+      # Bun publishes pre-compiled release zips at this URL. The
+      # "baseline" variant targets Nehalem (2008) ISA — no AVX/AVX2 —
+      # which keeps it runnable on older/virtualized CPUs. wigolo uses
+      # Bun as its primary runtime/package manager (see devbox.json).
+      # Pin the hash with: nix-prefetch-url <releaseUrl>
+      releaseUrl = "https://github.com/oven-sh/bun/releases/download/bun-v${version}/bun-linux-x64-baseline.zip";
+    in
+    {
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.stdenvNoCC.mkDerivation {
+            pname = "bun";
+            inherit version;
+
+            src = pkgs.fetchurl {
+              url = releaseUrl;
+              sha256 = "sha256-leV+7L4V1FcLA1O60Onu4zZWyKTlM67oZ3ga2+LacB0=";
+            };
+
+            nativeBuildInputs = [
+              pkgs.unzip
+              pkgs.makeWrapper
+            ]
+            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
+              pkgs.autoPatchelfHook
+            ];
+
+            buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [
+              pkgs.zlib
+              pkgs.gcc.cc.lib
+            ];
+
+            dontConfigure = true;
+            dontBuild = true;
+
+            # The zip extracts to bun-linux-x64-baseline/bun. stdenv's
+            # unpackPhase auto-detects bun-linux-x64-baseline as the
+            # $sourceRoot and cd's into it, so by installPhase the cwd
+            # is already inside that dir and we reference the binary
+            # as just `bun`.
+            installPhase = ''
+              runHook preInstall
+
+              install -Dm 755 bun $out/bin/bun
+              ln -s $out/bin/bun $out/bin/bunx
+
+              runHook postInstall
+            '';
+
+            meta = {
+              description = "Incredibly fast JavaScript runtime, bundler, test runner, and package manager";
+              longDescription = ''
+                Bun ${version} release build from oven-sh/bun's GitHub
+                releases, used as wigolo's primary runtime. Pre-compiled,
+                x86-64 baseline ISA (Nehalem / no AVX) for older and
+                virtualized CPU compatibility. Hash pins the exact
+                release artifact that was verified; bump with
+                `nix-prefetch-url <releaseUrl>`.
+              '';
+              homepage = "https://bun.sh";
+              license = pkgs.lib.licenses.mit;
+              platforms = systems;
+            };
+          };
+        }
+      );
+    };
+}
